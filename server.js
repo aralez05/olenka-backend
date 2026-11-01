@@ -1,17 +1,26 @@
 const express = require('express');
 const cors = require('cors');
-const nodemailer = require('nodemailer'); // <-- NUEVO: Para enviar correos
+const nodemailer = require('nodemailer');
 require('dotenv').config();
 const db = require('./db');
 
 const app = express();
 
+const PORT = process.env.PORT || 3000;
+// URL pública del backend (se usa en el enlace de aprobación del correo)
+const BASE_URL = process.env.BASE_URL || `http://localhost:${PORT}`;
+
 // Middlewares
 app.use(cors());
 app.use(express.json());
 
+/** Evita que texto escrito por un usuario rompa o altere el HTML del correo */
+const escaparHtml = (t) =>
+    String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 // =========================================================================
 // CONFIGURACIÓN DE NODEMAILER (ENVÍO DE CORREOS)
+// Variables en .env: MAIL_USER, MAIL_PASS (contraseña de aplicación), ADMIN_EMAIL
 // =========================================================================
 const transporter = nodemailer.createTransport({
     service: 'gmail',
@@ -27,11 +36,7 @@ app.post('/api/login', async (req, res) => {
     const { correo, contrasena } = req.body;
 
     try {
-        // Consulta a la tabla usuarios usando la nueva estructura
-        const [filas] = await db.query(
-            'SELECT * FROM usuarios WHERE correo = ?',
-            [correo]
-        );
+        const [filas] = await db.query('SELECT * FROM usuarios WHERE correo = ?', [correo]);
 
         // Si el correo no existe
         if (filas.length === 0) {
@@ -45,7 +50,7 @@ app.post('/api/login', async (req, res) => {
             return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
         }
 
-        // Verificación de estado (para los trabajadores pendientes)
+        // Verificación de estado (trabajadores pendientes)
         if (usuario.estado === 'pendiente') {
             return res.status(403).json({ error: 'Tu cuenta está pendiente de aprobación por Administración.' });
         }
@@ -67,37 +72,48 @@ app.post('/api/login', async (req, res) => {
 app.post('/api/registro', async (req, res) => {
     const { nombre, correo, telefono, rol, contrasena } = req.body;
 
+    if (!nombre || !correo || !contrasena || String(contrasena).length < 6) {
+        return res.status(400).json({ error: 'Completa nombre, correo y una contraseña de al menos 6 caracteres.' });
+    }
+
+    // Solo se puede registrar un cliente o un trabajador; nunca un administrador desde esta ruta
+    const rolFinal = rol === 'trabajador' ? 'trabajador' : 'cliente';
+
     try {
         const [existe] = await db.query('SELECT correo FROM usuarios WHERE correo = ?', [correo]);
         if (existe.length > 0) {
             return res.status(400).json({ error: 'Este correo ya está registrado.' });
         }
 
-        const estadoInicial = rol === 'trabajador' ? 'pendiente' : 'activo';
+        // Los clientes entran activos, los trabajadores quedan pendientes
+        const estadoInicial = rolFinal === 'trabajador' ? 'pendiente' : 'activo';
 
         const [resultado] = await db.query(
             'INSERT INTO usuarios (nombre, correo, telefono, password_hash, rol, estado) VALUES (?, ?, ?, ?, ?, ?)',
-            [nombre, correo, telefono || null, contrasena, rol, estadoInicial]
+            [nombre, correo, telefono || null, contrasena, rolFinal, estadoInicial]
         );
         const id_usuario = resultado.insertId;
 
-        if (rol === 'trabajador') {
+        // Si es un trabajador, se avisa al administrador
+        if (rolFinal === 'trabajador') {
             const mailOptions = {
                 from: `"Sistema Olenka Y Ezis" <${process.env.MAIL_USER}>`,
                 to: process.env.ADMIN_EMAIL,
                 subject: '⚠️ Nueva Solicitud de Trabajador Pendiente',
                 html: `
                     <h2 style="color: #d81b60;">Solicitud de Acceso - Personal de Mostrador</h2>
-                    <p><strong>Nombre:</strong> ${nombre}</p>
-                    <p><strong>Correo:</strong> ${correo}</p>
-                    <p><strong>Teléfono:</strong> ${telefono || 'No proporcionado'}</p>
+                    <p><strong>Nombre:</strong> ${escaparHtml(nombre)}</p>
+                    <p><strong>Correo:</strong> ${escaparHtml(correo)}</p>
+                    <p><strong>Teléfono:</strong> ${escaparHtml(telefono) || 'No proporcionado'}</p>
                     <br>
-                    <a href="http://localhost:3000/api/aprobar-usuario/${id_usuario}"
+                    <a href="${BASE_URL}/api/aprobar-usuario/${id_usuario}"
                        style="background-color: #117A65; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; display: inline-block; font-weight: bold;">
                        ✅ Aprobar Trabajador
                     </a>
                 `
             };
+
+            // Se envía sin esperar: si falla, la cuenta se crea igual y el error queda en consola
             transporter.sendMail(mailOptions, (err) => {
                 if (err) console.error('Error enviando alerta al admin:', err);
             });
@@ -118,11 +134,12 @@ app.get('/api/aprobar-usuario/:id', async (req, res) => {
         res.send(`
             <div style="font-family: sans-serif; text-align: center; padding: 50px;">
                 <h1 style="color: #117A65;">✅ ¡Trabajador Aprobado!</h1>
-                <p>El perfil de <strong>${userId}</strong> ha sido activado con éxito en el sistema.</p>
+                <p>El perfil <strong>${escaparHtml(userId)}</strong> ha sido activado con éxito en el sistema.</p>
                 <p>Ya puede iniciar sesión en la aplicación de mostrador.</p>
             </div>
         `);
     } catch (error) {
+        console.error('Error en /api/aprobar-usuario:', error);
         res.status(500).send('<h1 style="color: #C0392B; text-align: center; padding: 50px;">❌ Error al aprobar usuario.</h1>');
     }
 });
@@ -150,7 +167,7 @@ app.post('/api/productos', async (req, res) => {
     try {
         await db.query(
             `INSERT INTO productos (id, nombre, categoria, descripcion, sabor, precio, stock, imagen, badge, porciones)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [id, nombre, categoria, descripcion, sabor, precio, stock, imagen, badge || null, porciones || null]
         );
 
@@ -212,8 +229,7 @@ app.delete('/api/productos/:id', async (req, res) => {
 app.get('/api/ventas', async (req, res) => {
     try {
         const [ventas] = await db.query('SELECT * FROM ventas ORDER BY fecha DESC');
-        // Mapear items si están guardados como JSON string
-        const resultado = ventas.map(v => ({
+        const resultado = ventas.map((v) => ({
             ...v,
             items: typeof v.items === 'string' ? JSON.parse(v.items) : v.items,
             facturado: Boolean(v.facturado)
@@ -238,7 +254,7 @@ app.post('/api/ventas', async (req, res) => {
     try {
         await db.query(
             `INSERT INTO ventas (folio, fecha, trabajadorId, trabajadorNombre, items, subtotal, iva, total, facturado, metodoPago)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [folio, fecha, trabajadorId, trabajadorNombre, JSON.stringify(items), subtotal, iva, total, false, metodoPago]
         );
 
@@ -257,7 +273,7 @@ app.post('/api/ventas', async (req, res) => {
 app.get('/api/facturas', async (req, res) => {
     try {
         const [facturas] = await db.query('SELECT * FROM facturas ORDER BY fechaEmision DESC');
-        const resultado = facturas.map(f => ({
+        const resultado = facturas.map((f) => ({
             ...f,
             items: typeof f.items === 'string' ? JSON.parse(f.items) : f.items
         }));
@@ -268,7 +284,7 @@ app.get('/api/facturas', async (req, res) => {
     }
 });
 
-// Emitir una nueva factura SAT
+// Emitir una nueva factura (simulada: no hay timbrado real ante el SAT)
 app.post('/api/facturas', async (req, res) => {
     const { folioTicket, rfc, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo } = req.body;
 
@@ -288,15 +304,16 @@ app.post('/api/facturas', async (req, res) => {
         // 2. Insertar factura
         await db.query(
             `INSERT INTO facturas (folioFactura, folioTicket, uuidSAT, rfcReceptor, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo, fechaEmision, subtotal, iva, total, items)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [folioFactura, folioTicket, uuidSAT, rfc, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo, fechaEmision, ticket.subtotal, ticket.iva, ticket.total, JSON.stringify(items)]
         );
 
-        // 3. Actualizar ticket a facturado
+        // 3. Marcar el ticket como facturado
         await db.query('UPDATE ventas SET facturado = true, uuidFactura = ? WHERE folio = ?', [uuidSAT, folioTicket]);
 
         const nuevaFactura = {
-            folioFactura, folioTicket, uuidSAT, rfcReceptor: rfc, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo, fechaEmision, subtotal: ticket.subtotal, iva: ticket.iva, total: ticket.total, items
+            folioFactura, folioTicket, uuidSAT, rfcReceptor: rfc, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo,
+            fechaEmision, subtotal: ticket.subtotal, iva: ticket.iva, total: ticket.total, items
         };
 
         res.status(201).json(nuevaFactura);
@@ -306,7 +323,12 @@ app.post('/api/facturas', async (req, res) => {
     }
 });
 
-console.log('✅ Rutas de pedidos cargadas');
+// =========================================================================
+// 4. ENDPOINTS DE PEDIDOS
+//    Tablas: pedidos, lista_productos, productos y usuarios
+//    Requiere que db.js exporte un pool de mysql2/promise (getConnection)
+// =========================================================================
+
 const ESTADOS_PEDIDO = ['Pendiente', 'En Horno', 'Decorando', 'Listo', 'Entregado', 'Cancelado'];
 const METODOS_ENTREGA = ['Sucursal', 'Domicilio'];
 
@@ -316,20 +338,22 @@ const aISO = (f) => (f ? new Date(f).toISOString() : '');
 
 /** Consulta pedidos (con datos del cliente y sus productos) y los devuelve con la forma que usa Angular */
 async function consultarPedidos(whereSql = '', params = []) {
+    // 1) Encabezados de pedido + datos del cliente
     const [filas] = await db.query(
-        `SELECT p.*, usuarios.nombre AS cliente_nombre, u.telefono AS cliente_telefono, u.correo AS cliente_email
+        `SELECT p.*, u.nombre AS cliente_nombre, u.telefono AS cliente_telefono, u.correo AS cliente_email
          FROM pedidos p
-        LEFT JOIN productos pr ON pr.id = lp.id_producto COLLATE utf8mb4_0900_ai_ci
+         LEFT JOIN usuarios u ON u.id = p.id_cliente
          ${whereSql}
          ORDER BY p.fecha_pedido DESC`,
         params
     );
     if (filas.length === 0) return [];
 
+    // 2) Productos de cada pedido (COLLATE evita el error "Illegal mix of collations")
     const [detalles] = await db.query(
         `SELECT lp.id_lista, lp.id_producto, lp.cantidad, lp.precio_unitario, lp.notas, pr.nombre
          FROM lista_productos lp
-         LEFT JOIN productos pr ON pr.id = lp.id_producto
+         LEFT JOIN productos pr ON pr.id = lp.id_producto COLLATE utf8mb4_0900_ai_ci
          WHERE lp.id_lista IN (?)
          ORDER BY lp.id_detalle`,
         [filas.map((f) => f.id_lista)]
@@ -412,6 +436,8 @@ app.post('/api/pedidos', async (req, res) => {
     }
 
     const conn = await db.getConnection();
+    let idNuevo = null;
+
     try {
         await conn.beginTransaction();
 
@@ -458,6 +484,7 @@ app.post('/api/pedidos', async (req, res) => {
                 metodoPago || 'Efectivo en Entrega', notasEspeciales || null
             ]
         );
+        idNuevo = resultado.insertId;
 
         // 4. Productos del pedido + descuento de stock
         for (const l of lineas) {
@@ -469,18 +496,25 @@ app.post('/api/pedidos', async (req, res) => {
         }
 
         await conn.commit();
-
-        const [pedido] = await consultarPedidos('WHERE p.id_pedido = ?', [resultado.insertId]);
-        res.status(201).json(pedido);
     } catch (error) {
         await conn.rollback();
+        conn.release();
         if (error instanceof ErrorNegocio) {
             return res.status(400).json({ mensaje: error.message });
         }
         console.error('Error en POST /api/pedidos:', error);
-        res.status(500).json({ mensaje: 'Error al registrar el pedido' });
-    } finally {
-        conn.release();
+        return res.status(500).json({ mensaje: 'Error al registrar el pedido' });
+    }
+
+    conn.release();
+
+    // El pedido ya está guardado. Se lee aparte para responder con todos sus datos.
+    try {
+        const [pedido] = await consultarPedidos('WHERE p.id_pedido = ?', [idNuevo]);
+        res.status(201).json(pedido);
+    } catch (error) {
+        console.error('Pedido guardado, pero falló la lectura para responder:', error);
+        res.status(500).json({ mensaje: 'El pedido se guardó, pero no se pudo cargar su detalle. Recarga la página.' });
     }
 });
 
@@ -514,6 +548,7 @@ app.patch('/api/pedidos/:id/estado', async (req, res) => {
 
         await conn.query('UPDATE pedidos SET estado = ? WHERE id_pedido = ?', [estado, idNum]);
 
+        // Al cancelar por primera vez, el stock regresa al inventario
         if (estado === 'Cancelado' && previo !== 'Cancelado') {
             const [lineas] = await conn.query(
                 'SELECT id_producto, cantidad FROM lista_productos WHERE id_lista = ?',
@@ -525,20 +560,28 @@ app.patch('/api/pedidos/:id/estado', async (req, res) => {
         }
 
         await conn.commit();
+    } catch (error) {
+        await conn.rollback();
+        conn.release();
+        console.error('Error en PATCH /api/pedidos/:id/estado:', error);
+        return res.status(500).json({ mensaje: 'Error al actualizar el estado del pedido' });
+    }
 
+    conn.release();
+
+    try {
         const [pedido] = await consultarPedidos('WHERE p.id_pedido = ?', [idNum]);
         res.json(pedido);
     } catch (error) {
-        await conn.rollback();
-        console.error('Error en PATCH /api/pedidos/:id/estado:', error);
-        res.status(500).json({ mensaje: 'Error al actualizar el estado del pedido' });
-    } finally {
-        conn.release();
+        console.error('Estado actualizado, pero falló la lectura para responder:', error);
+        res.status(500).json({ mensaje: 'El estado se actualizó, pero no se pudo cargar el pedido. Recarga la página.' });
     }
 });
 
-// Arrancar servidor
-const PORT = process.env.PORT || 3000;
+// =========================================================================
+// ARRANCAR SERVIDOR
+// =========================================================================
 app.listen(PORT, () => {
+    console.log('✅ Rutas de pedidos cargadas');
     console.log(`🚀 Servidor Backend escuchando en http://localhost:${PORT}`);
 });
