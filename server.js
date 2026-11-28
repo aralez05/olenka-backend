@@ -38,24 +38,20 @@ app.post('/api/login', async (req, res) => {
     try {
         const [filas] = await db.query('SELECT * FROM usuarios WHERE correo = ?', [correo]);
 
-        // Si el correo no existe
         if (filas.length === 0) {
             return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
         }
 
         const usuario = filas[0];
 
-        // Verificación de contraseña
         if (usuario.password_hash !== contrasena) {
             return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
         }
 
-        // Verificación de estado (trabajadores pendientes)
         if (usuario.estado === 'pendiente') {
             return res.status(403).json({ error: 'Tu cuenta está pendiente de aprobación por Administración.' });
         }
 
-        // Retorna la sesión con el ROL del usuario
         res.json({
             id: String(usuario.id),
             correo: usuario.correo,
@@ -76,7 +72,6 @@ app.post('/api/registro', async (req, res) => {
         return res.status(400).json({ error: 'Completa nombre, correo y una contraseña de al menos 6 caracteres.' });
     }
 
-    // Solo se puede registrar un cliente o un trabajador; nunca un administrador desde esta ruta
     const rolFinal = rol === 'trabajador' ? 'trabajador' : 'cliente';
 
     try {
@@ -85,7 +80,6 @@ app.post('/api/registro', async (req, res) => {
             return res.status(400).json({ error: 'Este correo ya está registrado.' });
         }
 
-        // Los clientes entran activos, los trabajadores quedan pendientes
         const estadoInicial = rolFinal === 'trabajador' ? 'pendiente' : 'activo';
 
         const [resultado] = await db.query(
@@ -94,7 +88,6 @@ app.post('/api/registro', async (req, res) => {
         );
         const id_usuario = resultado.insertId;
 
-        // Si es un trabajador, se avisa al administrador
         if (rolFinal === 'trabajador') {
             const mailOptions = {
                 from: `"Sistema Olenka Y Ezis" <${process.env.MAIL_USER}>`,
@@ -113,7 +106,6 @@ app.post('/api/registro', async (req, res) => {
                 `
             };
 
-            // Se envía sin esperar: si falla, la cuenta se crea igual y el error queda en consola
             transporter.sendMail(mailOptions, (err) => {
                 if (err) console.error('Error enviando alerta al admin:', err);
             });
@@ -148,7 +140,6 @@ app.get('/api/aprobar-usuario/:id', async (req, res) => {
 // 2. ENDPOINTS DE PRODUCTOS (CATÁLOGO)
 // =========================================================================
 
-// Obtener todos los productos
 app.get('/api/productos', async (req, res) => {
     try {
         const [productos] = await db.query('SELECT * FROM productos ORDER BY id DESC');
@@ -159,7 +150,6 @@ app.get('/api/productos', async (req, res) => {
     }
 });
 
-// Agregar nuevo producto (Admin)
 app.post('/api/productos', async (req, res) => {
     const { nombre, categoria, descripcion, sabor, precio, stock, imagen, badge, porciones } = req.body;
     const id = 'prod-' + Date.now();
@@ -178,7 +168,6 @@ app.post('/api/productos', async (req, res) => {
     }
 });
 
-// Actualizar Stock (Trabajador / Admin)
 app.patch('/api/productos/:id/stock', async (req, res) => {
     const { id } = req.params;
     const { stock } = req.body;
@@ -193,7 +182,6 @@ app.patch('/api/productos/:id/stock', async (req, res) => {
     }
 });
 
-// Actualizar Precio (Admin)
 app.patch('/api/productos/:id/precio', async (req, res) => {
     const { id } = req.params;
     const { precio } = req.body;
@@ -208,7 +196,6 @@ app.patch('/api/productos/:id/precio', async (req, res) => {
     }
 });
 
-// Eliminar Producto (Admin)
 app.delete('/api/productos/:id', async (req, res) => {
     const { id } = req.params;
 
@@ -225,7 +212,6 @@ app.delete('/api/productos/:id', async (req, res) => {
 // 3. ENDPOINTS DE VENTAS Y FACTURACIÓN
 // =========================================================================
 
-// Obtener todas las ventas
 app.get('/api/ventas', async (req, res) => {
     try {
         const [ventas] = await db.query('SELECT * FROM ventas ORDER BY fecha DESC');
@@ -241,7 +227,6 @@ app.get('/api/ventas', async (req, res) => {
     }
 });
 
-// Registrar una nueva venta
 app.post('/api/ventas', async (req, res) => {
     const { items, trabajadorId, trabajadorNombre, metodoPago } = req.body;
 
@@ -269,7 +254,6 @@ app.post('/api/ventas', async (req, res) => {
     }
 });
 
-// Obtener todas las facturas
 app.get('/api/facturas', async (req, res) => {
     try {
         const [facturas] = await db.query('SELECT * FROM facturas ORDER BY fechaEmision DESC');
@@ -284,12 +268,10 @@ app.get('/api/facturas', async (req, res) => {
     }
 });
 
-// Emitir una nueva factura (simulada: no hay timbrado real ante el SAT)
 app.post('/api/facturas', async (req, res) => {
     const { folioTicket, rfc, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo } = req.body;
 
     try {
-        // 1. Buscar el ticket
         const [tickets] = await db.query('SELECT * FROM ventas WHERE folio = ?', [folioTicket]);
         if (tickets.length === 0) {
             return res.status(404).json({ mensaje: 'Ticket no encontrado' });
@@ -301,14 +283,12 @@ app.post('/api/facturas', async (req, res) => {
         const folioFactura = 'FAC-2026-' + Math.floor(1000 + Math.random() * 9000);
         const fechaEmision = new Date().toISOString();
 
-        // 2. Insertar factura
         await db.query(
             `INSERT INTO facturas (folioFactura, folioTicket, uuidSAT, rfcReceptor, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo, fechaEmision, subtotal, iva, total, items)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [folioFactura, folioTicket, uuidSAT, rfc, razonSocial, codigoPostal, regimenFiscal, usoCFDI, correo, fechaEmision, ticket.subtotal, ticket.iva, ticket.total, JSON.stringify(items)]
         );
 
-        // 3. Marcar el ticket como facturado
         await db.query('UPDATE ventas SET facturado = true, uuidFactura = ? WHERE folio = ?', [uuidSAT, folioTicket]);
 
         const nuevaFactura = {
@@ -325,8 +305,6 @@ app.post('/api/facturas', async (req, res) => {
 
 // =========================================================================
 // 4. ENDPOINTS DE PEDIDOS
-//    Tablas: pedidos, lista_productos, productos y usuarios
-//    Requiere que db.js exporte un pool de mysql2/promise (getConnection)
 // =========================================================================
 
 const ESTADOS_PEDIDO = ['Pendiente', 'En Horno', 'Decorando', 'Listo', 'Entregado', 'Cancelado'];
@@ -336,9 +314,7 @@ class ErrorNegocio extends Error { }
 
 const aISO = (f) => (f ? new Date(f).toISOString() : '');
 
-/** Consulta pedidos (con datos del cliente y sus productos) y los devuelve con la forma que usa Angular */
 async function consultarPedidos(whereSql = '', params = []) {
-    // 1) Encabezados de pedido + datos del cliente
     const [filas] = await db.query(
         `SELECT p.*, u.nombre AS cliente_nombre, u.telefono AS cliente_telefono, u.correo AS cliente_email
          FROM pedidos p
@@ -349,7 +325,6 @@ async function consultarPedidos(whereSql = '', params = []) {
     );
     if (filas.length === 0) return [];
 
-    // 2) Productos de cada pedido (COLLATE evita el error "Illegal mix of collations")
     const [detalles] = await db.query(
         `SELECT lp.id_lista, lp.id_producto, lp.cantidad, lp.precio_unitario, lp.notas, pr.nombre
          FROM lista_productos lp
@@ -394,7 +369,6 @@ async function consultarPedidos(whereSql = '', params = []) {
     }));
 }
 
-// Todos los pedidos (Administrador y Trabajadores)
 app.get('/api/pedidos', async (req, res) => {
     try {
         res.json(await consultarPedidos());
@@ -404,7 +378,6 @@ app.get('/api/pedidos', async (req, res) => {
     }
 });
 
-// Pedidos de un cliente
 app.get('/api/pedidos/cliente/:id', async (req, res) => {
     try {
         res.json(await consultarPedidos('WHERE p.id_cliente = ?', [req.params.id]));
@@ -414,7 +387,6 @@ app.get('/api/pedidos/cliente/:id', async (req, res) => {
     }
 });
 
-// Pedidos de una sucursal
 app.get('/api/pedidos/sucursal/:id', async (req, res) => {
     try {
         res.json(await consultarPedidos('WHERE p.sucursal_id = ?', [req.params.id]));
@@ -424,7 +396,6 @@ app.get('/api/pedidos/sucursal/:id', async (req, res) => {
     }
 });
 
-// Crear pedido: calcula precios desde la BD, valida y descuenta stock en una transacción
 app.post('/api/pedidos', async (req, res) => {
     const {
         clienteId, sucursalId, sucursalNombre, items, costoEnvio,
@@ -441,7 +412,6 @@ app.post('/api/pedidos', async (req, res) => {
     try {
         await conn.beginTransaction();
 
-        // 1. Productos reales de la BD (bloqueados mientras se arma el pedido)
         const idsProductos = [...new Set(items.map((i) => i.productoId))];
         const [productos] = await conn.query(
             'SELECT id, nombre, precio, stock FROM productos WHERE id IN (?) FOR UPDATE',
@@ -449,7 +419,6 @@ app.post('/api/pedidos', async (req, res) => {
         );
         const mapa = new Map(productos.map((p) => [p.id, p]));
 
-        // 2. Validar stock y calcular subtotal con precios de la BD
         let subtotal = 0;
         const lineas = [];
         for (const it of items) {
@@ -459,7 +428,7 @@ app.post('/api/pedidos', async (req, res) => {
             if (cant > prod.stock) {
                 throw new ErrorNegocio(`No hay stock suficiente de "${prod.nombre}" (disponibles: ${prod.stock}).`);
             }
-            prod.stock -= cant; // por si el mismo producto viene en dos líneas
+            prod.stock -= cant;
             const precio = Number(prod.precio);
             subtotal += precio * cant;
             lineas.push({ idProducto: prod.id, cantidad: cant, precio, notas: it.notas || null });
@@ -471,7 +440,6 @@ app.post('/api/pedidos', async (req, res) => {
         const total = Math.round((subtotal + envio) * 100) / 100;
         const idLista = 'LST-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
 
-        // 3. Encabezado del pedido
         const [resultado] = await conn.query(
             `INSERT INTO pedidos
                (id_cliente, id_lista, fecha_pedido, sucursal_id, sucursal_nombre, fecha_entrega_estimada,
@@ -486,7 +454,6 @@ app.post('/api/pedidos', async (req, res) => {
         );
         idNuevo = resultado.insertId;
 
-        // 4. Productos del pedido + descuento de stock
         for (const l of lineas) {
             await conn.query(
                 'INSERT INTO lista_productos (id_lista, id_producto, cantidad, precio_unitario, notas) VALUES (?, ?, ?, ?, ?)',
@@ -508,7 +475,6 @@ app.post('/api/pedidos', async (req, res) => {
 
     conn.release();
 
-    // El pedido ya está guardado. Se lee aparte para responder con todos sus datos.
     try {
         const [pedido] = await consultarPedidos('WHERE p.id_pedido = ?', [idNuevo]);
         res.status(201).json(pedido);
@@ -518,7 +484,6 @@ app.post('/api/pedidos', async (req, res) => {
     }
 });
 
-// Cambiar estado (Trabajador / Admin). Al cancelar, el stock regresa al inventario.
 app.patch('/api/pedidos/:id/estado', async (req, res) => {
     const idNum = parseInt(String(req.params.id).replace(/\D/g, ''), 10);
     const { estado } = req.body;
@@ -548,7 +513,6 @@ app.patch('/api/pedidos/:id/estado', async (req, res) => {
 
         await conn.query('UPDATE pedidos SET estado = ? WHERE id_pedido = ?', [estado, idNum]);
 
-        // Al cancelar por primera vez, el stock regresa al inventario
         if (estado === 'Cancelado' && previo !== 'Cancelado') {
             const [lineas] = await conn.query(
                 'SELECT id_producto, cantidad FROM lista_productos WHERE id_lista = ?',
@@ -579,9 +543,229 @@ app.patch('/api/pedidos/:id/estado', async (req, res) => {
 });
 
 // =========================================================================
+// 5. ENDPOINTS DE CHAT ENTRE LOCALES Y CHATBOT ASISTENTE
+// =========================================================================
+
+async function inicializarTablaChat() {
+    try {
+        await db.query(`
+            CREATE TABLE IF NOT EXISTS mensajes_chat (
+                id_mensaje INT AUTO_INCREMENT PRIMARY KEY,
+                sala VARCHAR(80) NOT NULL DEFAULT 'general',
+                remitente_id VARCHAR(60) NULL,
+                remitente_nombre VARCHAR(120) NOT NULL,
+                remitente_rol VARCHAR(30) NOT NULL DEFAULT 'cliente',
+                es_bot BOOLEAN NOT NULL DEFAULT FALSE,
+                mensaje TEXT NOT NULL,
+                fecha DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        `);
+        console.log('✅ Tabla mensajes_chat verificada/lista');
+    } catch (error) {
+        console.error('❌ Error creando tabla mensajes_chat:', error.message);
+    }
+}
+
+/** Genera la respuesta del chatbot usando MySQL en tiempo real (y Gemini API si está configurada) */
+async function generarRespuestaBot(textoUsuario, sala = 'general') {
+    const texto = String(textoUsuario || '').trim();
+    const textoLimpio = texto.replace(/@bot/gi, '').trim();
+
+    // 1. Obtener contexto real desde la BD
+    const [productos] = await db.query(
+        'SELECT nombre, sabor, precio, stock FROM productos WHERE stock > 0 ORDER BY nombre ASC'
+    );
+    const resumenCatalogo = productos.length > 0
+        ? productos.map((p) => `${p.nombre} (${p.sabor || 'clásico'}) - $${p.precio} [Stock: ${p.stock}]`).join('; ')
+        : 'Sin productos con stock registrado por el momento';
+
+    // Buscar si mencionó un folio de pedido (ej. PED-15 o #15)
+    let infoPedido = '';
+    const matchPedido = textoLimpio.match(/(?:ped-?|#)(\d+)/i);
+    if (matchPedido) {
+        const idPedido = Number(matchPedido[1]);
+        const [pedidos] = await db.query(
+            'SELECT id_pedido, sucursal_nombre, estado, total, metodo_entrega FROM pedidos WHERE id_pedido = ?',
+            [idPedido]
+        );
+        if (pedidos.length > 0) {
+            const p = pedidos[0];
+            infoPedido = `El pedido PED-${p.id_pedido} de la sucursal "${p.sucursal_nombre}" está en estado "${p.estado}" (${p.metodo_entrega}, total $${p.total}).`;
+        } else {
+            infoPedido = `No encontré ningún pedido con el folio PED-${idPedido}.`;
+        }
+    }
+
+    // 2. Si existe GEMINI_API_KEY en .env, usar IA con los datos reales de la pastelería
+    if (process.env.GEMINI_API_KEY) {
+        try {
+            const promptSistema = `Eres el asistente virtual de la pastelería "Olenka Y Ezis" operando en la sala de chat "${sala}".
+Responde de forma breve, amable y directa en español (máximo 3 oraciones).
+Catálogo disponible hoy: ${resumenCatalogo}.
+${infoPedido ? `Dato del pedido consultado: ${infoPedido}` : ''}`;
+
+            const resp = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.GEMINI_API_KEY}`,
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: `${promptSistema}\n\nMensaje del usuario: ${textoLimpio}` }] }]
+                    })
+                }
+            );
+
+            if (resp.ok) {
+                const data = await resp.json();
+                const textoIA = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                if (textoIA) return textoIA.trim();
+            }
+        } catch (err) {
+            console.error('Aviso: fallo llamada a Gemini API, usando respuesta local de respaldo:', err.message);
+        }
+    }
+
+    // 3. Respuesta automática inteligente basada en BD (funciona sin API Key)
+    const lower = textoLimpio.toLowerCase();
+
+    if (infoPedido) {
+        return `📦 ${infoPedido}`;
+    }
+
+    if (lower.includes('stock') || lower.includes('precio') || lower.includes('pastel') || lower.includes('menu') || lower.includes('menú') || lower.includes('disponible')) {
+        if (productos.length === 0) {
+            return 'Por el momento no hay productos con stock disponible en el sistema.';
+        }
+        const listaCorta = productos.slice(0, 6).map((p) => `• ${p.nombre}: $${p.precio} (${p.stock} disp.)`).join('\n');
+        return `🎂 Estos son los productos disponibles actualmente:\n${listaCorta}`;
+    }
+
+    if (lower.includes('pedido') || lower.includes('orden') || lower.includes('estado')) {
+        const [pendientes] = await db.query(
+            "SELECT COUNT(*) AS total FROM pedidos WHERE estado IN ('Pendiente', 'En Horno', 'Decorando')"
+        );
+        return `🧁 Actualmente hay ${pendientes[0].total} pedidos activos en preparación. Si quieres consultar uno en específico, escribe su número (ej. "PED-1").`;
+    }
+
+    if (lower.includes('sucursal') || lower.includes('local') || lower.includes('envio') || lower.includes('envío')) {
+        return '🏪 Contamos con entrega en Sucursal y envío a Domicilio. Puedes coordinar existencias entre locales escribiendo aquí o consultarme el stock con "@bot stock".';
+    }
+
+    return '👋 ¡Hola! Soy el asistente de Olenka Y Ezis. Puedes consultarme por disponibilidad ("stock"), precios del menú o el estado de un pedido escribiendo su folio (ej. "PED-1").';
+}
+
+// Obtener historial de mensajes de una sala o chat entre locales
+app.get('/api/chat/mensajes/:sala', async (req, res) => {
+    const sala = req.params.sala || 'general';
+    try {
+        const [filas] = await db.query(
+            'SELECT * FROM mensajes_chat WHERE sala = ? ORDER BY id_mensaje ASC LIMIT 100',
+            [sala]
+        );
+        res.json(filas.map((m) => ({
+            id: m.id_mensaje,
+            sala: m.sala,
+            remitenteId: m.remitente_id,
+            remitenteNombre: m.remitente_nombre,
+            remitenteRol: m.remitente_rol,
+            esBot: Boolean(m.es_bot),
+            mensaje: m.mensaje,
+            fecha: aISO(m.fecha)
+        })));
+    } catch (error) {
+        console.error('Error en GET /api/chat/mensajes/:sala:', error);
+        res.status(500).json({ mensaje: 'Error al cargar los mensajes del chat' });
+    }
+});
+
+// Enviar mensaje al chat entre locales (y disparar el chatbot si se menciona @bot o invocarBot=true)
+app.post('/api/chat/mensajes', async (req, res) => {
+    const {
+        sala = 'general',
+        remitenteId = null,
+        remitenteNombre = 'Usuario',
+        remitenteRol = 'cliente',
+        mensaje,
+        invocarBot = false
+    } = req.body;
+
+    if (!mensaje || !String(mensaje).trim()) {
+        return res.status(400).json({ mensaje: 'El mensaje no puede estar vacío.' });
+    }
+
+    try {
+        // 1. Guardar mensaje del usuario / local
+        const [resUser] = await db.query(
+            `INSERT INTO mensajes_chat (sala, remitente_id, remitente_nombre, remitente_rol, es_bot, mensaje, fecha)
+             VALUES (?, ?, ?, ?, FALSE, ?, NOW())`,
+            [sala, remitenteId, remitenteNombre, remitenteRol, String(mensaje).trim()]
+        );
+
+        const mensajeUsuario = {
+            id: resUser.insertId,
+            sala,
+            remitenteId,
+            remitenteNombre,
+            remitenteRol,
+            esBot: false,
+            mensaje: String(mensaje).trim(),
+            fecha: new Date().toISOString()
+        };
+
+        // 2. Verificar si debe responder el chatbot (mención @bot, sala 'bot', o flag invocarBot)
+        const debeResponderBot = Boolean(invocarBot) || sala === 'bot' || /@bot\b/i.test(mensaje);
+        let respuestaBot = null;
+
+        if (debeResponderBot) {
+            const textoBot = await generarRespuestaBot(mensaje, sala);
+            const [resBot] = await db.query(
+                `INSERT INTO mensajes_chat (sala, remitente_id, remitente_nombre, remitente_rol, es_bot, mensaje, fecha)
+                 VALUES (?, 'bot-olenka', 'Asistente Olenka', 'bot', TRUE, ?, NOW())`,
+                [sala, textoBot]
+            );
+
+            respuestaBot = {
+                id: resBot.insertId,
+                sala,
+                remitenteId: 'bot-olenka',
+                remitenteNombre: 'Asistente Olenka',
+                remitenteRol: 'bot',
+                esBot: true,
+                mensaje: textoBot,
+                fecha: new Date().toISOString()
+            };
+        }
+
+        res.status(201).json({ mensajeUsuario, respuestaBot });
+    } catch (error) {
+        console.error('Error en POST /api/chat/mensajes:', error);
+        res.status(500).json({ mensaje: 'Error al enviar el mensaje' });
+    }
+});
+
+// Endpoint directo para widget de Chatbot (sin guardar en salas entre locales)
+app.post('/api/chat', async (req, res) => {
+    const { mensaje, sala = 'widget' } = req.body;
+
+    if (!mensaje || !String(mensaje).trim()) {
+        return res.status(400).json({ error: 'El mensaje está vacío.' });
+    }
+
+    try {
+        const respuesta = await generarRespuestaBot(mensaje, sala);
+        res.json({ respuesta });
+    } catch (error) {
+        console.error('Error en POST /api/chat:', error);
+        res.status(500).json({ error: 'No se pudo procesar la consulta del chatbot.' });
+    }
+});
+
+// =========================================================================
 // ARRANCAR SERVIDOR
 // =========================================================================
-app.listen(PORT, () => {
-    console.log('✅ Rutas de pedidos cargadas');
-    console.log(`🚀 Servidor Backend escuchando en http://localhost:${PORT}`);
+inicializarTablaChat().then(() => {
+    app.listen(PORT, () => {
+        console.log('✅ Rutas de pedidos y chat cargadas');
+        console.log(`🚀 Servidor Backend escuchando en http://localhost:${PORT}`);
+    });
 });
